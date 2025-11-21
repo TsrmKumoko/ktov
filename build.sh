@@ -12,8 +12,7 @@ BASE_URL="http://localhost:${PORT}"
 # 1. 创建build目录
 echo "📁 Creating build directory..."
 rm -rf build
-mkdir -p build/frontend
-mkdir -p build/backend
+mkdir -p build
 
 # 2. 构建前端项目
 echo "🎨 Building frontend project..."
@@ -22,8 +21,10 @@ echo "  - Installing frontend dependencies..."
 npm install
 echo "  - Building frontend..."
 npm run build
-echo "  - Copying frontend build files to build/frontend..."
-cp -r dist ../build/frontend/
+echo "  - Embedding frontend files into backend resources..."
+mkdir -p ../backend/src/main/resources/static
+rm -rf ../backend/src/main/resources/static/*
+cp -r dist/* ../backend/src/main/resources/static/
 cd ..
 
 # 3. 编译后端项目
@@ -31,10 +32,16 @@ echo "⚙️  Compiling backend project..."
 cd backend
 echo "  - Cleaning previous builds..."
 ./gradlew clean
-echo "  - Building backend jar file..."
-./gradlew build
-echo "  - Copying jar file to build/backend..."
-cp build/libs/ktor-cbmnt-all.jar ../build/backend/
+echo "  - Building fat jar..."
+./gradlew buildFatJar
+echo "  - Collecting jar file..."
+JAR_PATH=$(ls build/libs/*-all.jar | head -n 1)
+if [ -z "$JAR_PATH" ]; then
+  echo "❌ Fat jar not found in build/libs"
+  exit 1
+fi
+echo "  - Copying jar file to build directory..."
+cp "$JAR_PATH" ../build/
 cd ..
 
 # 4. 创建start.sh脚本
@@ -45,6 +52,10 @@ cat > build/start.sh.tmpl << 'EOF'
 
 # 启动脚本 - 检查环境并启动应用
 set -e
+
+# 统一工作目录为脚本所在目录，避免从其他目录调用导致找不到 JAR
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 
 echo "🔍 Checking runtime environment..."
 
@@ -62,6 +73,33 @@ check_jdk() {
         echo "Windows: Please download and install JDK from Oracle official website"
         exit 1
     fi
+}
+
+# 端口占用检查
+check_port() {
+    local port=__PORT__
+    echo "🔎 Checking port $port availability..."
+    if command -v lsof >/dev/null 2>&1; then
+        local lines
+        lines=$(lsof -i tcp:$port -sTCP:LISTEN -P -n 2>/dev/null || true)
+        if [ -n "$lines" ]; then
+            echo "❌ Port $port is already in use by:"
+            echo "$lines"
+            echo "Please stop the process above or change the port and rebuild."
+            exit 1
+        fi
+    elif command -v nc >/dev/null 2>&1; then
+        if nc -z localhost $port >/dev/null 2>&1; then
+            echo "❌ Port $port appears to be occupied"
+            exit 1
+        fi
+    else
+        if curl -s -m 1 http://localhost:$port/ >/dev/null 2>&1; then
+            echo "❌ Port $port appears to be occupied"
+            exit 1
+        fi
+    fi
+    echo "✅ Port $port is free"
 }
 
 # 检查并启动浏览器
@@ -151,7 +189,6 @@ cleanup() {
 # 启动后端服务
 start_backend() {
     echo "🚀 Starting backend service..."
-    cd backend
     JAR_FILE=$(ls *-all.jar | head -n 1)
     if [ -z "$JAR_FILE" ]; then
         echo "❌ Failed to find fat jar file (*-all.jar)"
@@ -161,14 +198,13 @@ start_backend() {
     java -jar "$JAR_FILE" &
     BACKEND_PID=$!
     echo "Backend service PID: $BACKEND_PID"
-    cd ..
     
     # 第一次等待和检查
     echo "⏳ Waiting for service to start..."
     sleep 5
     
     # 第一次检查服务是否启动成功
-    if curl -s http://localhost:__PORT__/api/test >/dev/null 2>&1; then
+    if curl -s http://localhost:__PORT__/ >/dev/null 2>&1; then
         echo "✅ Backend service started successfully"
         return 0
     else
@@ -176,7 +212,7 @@ start_backend() {
         sleep 5
         
         # 第二次检查
-        if curl -s http://localhost:__PORT__/api/test >/dev/null 2>&1; then
+        if curl -s http://localhost:__PORT__/ >/dev/null 2>&1; then
             echo "✅ Backend service started successfully"
             return 0
         else
@@ -188,11 +224,13 @@ start_backend() {
 
 # 主函数
 main() {
-    echo "🎯 Ktor-CbMnt Application Launcher"
+    echo "🎯 Ktov Application Launcher"
     echo "=========================="
     
     # 检查JDK
     check_jdk
+    # 检查端口
+    check_port
     
     # 启动后端
     if start_backend; then
@@ -228,8 +266,7 @@ chmod +x build/start.sh
 echo ""
 echo "✅ Build completed successfully!"
 echo "📦 Build files location:"
-echo "  - Frontend files: build/frontend/"
-echo "  - Backend jar: build/backend/"
+echo "  - Fat jar: build/*-all.jar"
 echo "  - Start script: build/start.sh"
 echo ""
 echo "🚀 Run the application:"

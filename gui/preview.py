@@ -9,7 +9,7 @@ def main():
         height=800,
         resizable=True,
     )
-    webview.start()
+    webview.start(debug=True)
 
 
 if __name__ == '__main__':

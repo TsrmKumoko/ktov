@@ -3,6 +3,9 @@
 # Global ignores
 .DS_Store
 *.log
+__pycache__/
+build/
+design/
 
 # -----------------------------
 # Frontend (Vite/Vue)
@@ -78,6 +81,7 @@ backend/nbbuild/
 backend/dist/
 backend/nbdist/
 backend/.nb-gradle/
+backend/src/main/resources/static/
 
 # VS Code (Backend)
 backend/.vscode/
